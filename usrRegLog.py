@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import sys
@@ -8,7 +9,19 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.x509.oid import NameOID
 
 
+
 DATA_FILE = "data.json"
+
+class Session:
+    def __init__(self, email, private_key, contacts_key):
+        self.email = email
+        self.private_key = private_key
+        self.contacts_key = contacts_key
+
+    def clear(self):
+        self.email = None
+        self.private_key = None
+        self.contacts_key = None
 
 def load_data():
     if not os.path.exists(DATA_FILE):
@@ -66,32 +79,47 @@ def load_private_key(email: str, password: str):
     with open(f'{email}-key.pem', "rb") as f:
         return serialization.load_pem_private_key(f.read(), password.encode())
 
-def login(data, max_attempts: int = 3) -> bool:
+def load_contacts_key(data, email: str, password: str) -> bytes:
+    # contacts key comes generated from password without save it to disk
+    user = data["client"][email]
+    if "contacts_salt" not in user:
+        if "contacts" in user:
+            raise ValueError("no contacts salt.")
+
+        user["contacts_salt"] = os.urandom(16).hex()
+        save_data(data)
+    salt = bytes.fromhex(user["contacts_salt"])
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+
+
+
+def login(data, max_attempts: int = 3):
     for _ in range(max_attempts):
         email = input("Enter Email Address: ").strip().lower()
         password = getpass("Enter Password: ")
 
-        user = data["client"].get(email)
-        if user is None:
-            print("Email and Password Combination Invalid.\n")     #user not registered
-            continue
-
-        stored = user["password_hash"]
-        ok = verify_password(password, stored)
-        if not ok:
-            print("Incorrect email or password.\n")
-            continue
-
         try:
+            user = data["client"].get(email)
+            if user is None:
+                print("Email and Password Combination Invalid.\n")     #user not registered
+                continue
+
+            stored = user["password_hash"]
+            ok = verify_password(password, stored)
+            if not ok:
+                print("Email and Password Combination Invalid.\n")
+                continue
+
             key = load_private_key(email, password)
-        except (OSError, ValueError):
-            print("Could not unlock your private key. Login failed.\n")
+            contacts_key = load_contacts_key(data, email, password)
+        except (OSError, ValueError, KeyError, TypeError):
+            print("Could not load your private key. Login failed.\n")
             continue
         finally:
             del password
 
         print(f"Welcome back, {user['name']}.")
-        return True
+        return Session(email, key, contacts_key)
 
     print("Too many failed attempts.")
-    return False
+    return None
