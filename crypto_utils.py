@@ -37,15 +37,13 @@ def verify_cert(cert_pem: bytes, ca_cert: x509.Certificate) -> x509.Certificate:
 
 
 def cert_email(cert: x509.Certificate) -> str:
-    return cert.subject.get_attributes_for_oid(NameOID.EMAIL_ADDRESS)[0].value.lower()
-
+    return cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value.lower()
 
 _PSS = padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH)
 
 
 def sign(private_key, data: bytes) -> bytes:
     return private_key.sign(data, _PSS, hashes.SHA256())
-
 
 def verify_signature(public_key, signature: bytes, data: bytes) -> bool:
     try:
@@ -54,14 +52,12 @@ def verify_signature(public_key, signature: bytes, data: bytes) -> bool:
     except InvalidSignature:
         return False
 
-
 def new_ephemeral_key():
     private_key = x25519.X25519PrivateKey.generate()
     public_bytes = private_key.public_key().public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw
     )
     return private_key, public_bytes
-
 
 def shared_secret(private_key, peer_public_bytes: bytes) -> bytes:
     if len(peer_public_bytes) != 32:

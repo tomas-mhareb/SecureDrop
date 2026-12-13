@@ -2,6 +2,8 @@ from usrRegLog import trigger_registration, login, load_data
 import sys
 from contacts import add_contact
 from network import Listener, list_contacts
+from file_transfer import send_file, answer_transfer
+
 
 def main():
     data = load_data()
@@ -26,10 +28,17 @@ def main():
                     session.clear()
                     return
                 print("Welcome to SecureDrop.")
-                print('Type "help" For Commands')
+                print('Type "help" for commands.')
                 try:
                     while True:
-                        command = input("secure_drop> ").strip().lower()
+                        # only the command word is lower-cased, never the file path
+                        line = input("secure_drop> ").strip()
+                        # a contact is sending a file: this line is the y/n answer
+                        if listener.pending is not None:
+                            answer_transfer(listener, line)
+                            continue
+                        parts = line.split(maxsplit=2)
+                        command = parts[0].lower() if parts else ""
                         if command == "help":
                             print('"add" -> Add a new contact')
                             print('"list" -> List all online contacts')
@@ -40,7 +49,10 @@ def main():
                         elif command == "list":
                             list_contacts(data, session, listener)
                         elif command == "send":
-                            print("Milestone 5")
+                            if len(parts) != 3:
+                                print('Usage: send <email> <file path>')
+                            else:
+                                send_file(data, session, listener, parts[1].lower(), parts[2])
                         elif command == "exit":
                             break
                         elif command:
@@ -49,7 +61,7 @@ def main():
                     listener.stop()
                     session.clear()
     except (KeyboardInterrupt, EOFError):
-        print("Closing...")
+        print("\nClosing...")
     print("Exiting SecureDrop.")
     sys.exit()
 

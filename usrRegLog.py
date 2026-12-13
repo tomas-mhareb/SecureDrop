@@ -48,39 +48,35 @@ def save_data(data):
 def generate_certificate(name: str, email: str, password: str) -> bool:
     try:
         with open(CA_KEY_FILE, "rb") as f:
-            ca_key = serialization.load_pem_private_key(f.read(), password=None)
+            ca_key = serialization.load_pem_private_key(f.read(), None)
         with open(CA_CERT_FILE, "rb") as f:
             ca_cert = x509.load_pem_x509_certificate(f.read())
-    except OSError:
+    except FileNotFoundError:
         print("CA files not found. Run make_ca.py first.")
         return False
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, email)])
     now = datetime.datetime.now(datetime.timezone.utc)
 
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(x509.Name([
-            x509.NameAttribute(NameOID.COMMON_NAME, name),
-            x509.NameAttribute(NameOID.EMAIL_ADDRESS, email),
-        ]))
+    cert = (x509.CertificateBuilder()
+        .subject_name(subject)
         .issuer_name(ca_cert.subject)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now)
         .not_valid_after(now + datetime.timedelta(days=365))
-        .sign(ca_key, hashes.SHA256())
-    )
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.SubjectAlternativeName([x509.RFC822Name(email)]), critical=False)
+        .sign(ca_key, hashes.SHA256()))
 
-    with open(f'{email}-key.pem', "wb") as f:
-        f.write(key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.PKCS8,
-            encryption_algorithm=serialization.BestAvailableEncryption(password.encode()),
-        ))
-    os.chmod(f'{email}-key.pem', 0o600)
+    with open(f"{email}-key.pem", "wb") as f:
+        f.write(key.private_bytes(serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.BestAvailableEncryption(password.encode())))
+    os.chmod(f"{email}-key.pem", 0o600)
 
-    with open(f'{email}-cert.pem', "wb") as f:
+    with open(f"{email}-cert.pem", "wb") as f:
         f.write(cert.public_bytes(serialization.Encoding.PEM))
     return True
 
@@ -102,11 +98,11 @@ def trigger_registration(data):
     return True
 
 def load_private_key(email: str, password: str):
-    with open(f'{email}-key.pem', "rb") as f:
+    with open(f"{email}-key.pem", "rb") as f:
         return serialization.load_pem_private_key(f.read(), password.encode())
 
 def load_certificate(email: str) -> bytes:
-    with open(f'{email}-cert.pem', "rb") as f:
+    with open(f"{email}-cert.pem", "rb") as f:
         return f.read()
 
 def load_contacts_key(data, email: str, password: str) -> bytes:

@@ -1,8 +1,8 @@
 # SecureDrop
 
-SecureDrop is a Python command-line project for sharing files between computers on the same local network. Two people who have added each other as contacts can verify each other's identity and, in Milestone 5, transfer an encrypted file after the recipient accepts it.
+SecureDrop is a Python command-line project for sharing files between computers on the same local network. Two people who have added each other as contacts can verify each other's identity and transfer an encrypted file after the recipient accepts it.
 
-**Current version: Milestone 4.** You can register, log in, add contacts and list the contacts who are online and have added you back.
+**Current version: Milestone 5 (all milestones complete).** You can register, log in, add contacts, list the contacts who are online and have added you back, and send them files.
 
 ## Project milestones
 
@@ -12,7 +12,7 @@ SecureDrop is a Python command-line project for sharing files between computers 
 | 2 | User login | Verify credentials, unlock the private key and start the `secure_drop>` shell. | Complete |
 | 3 | Adding contacts | `add` saves or updates a contact in an encrypted contact list. | Complete |
 | 4 | Online contacts | `list` shows contacts who are online on the same network and have added you back, after both sides prove who they are. | Complete |
-| 5 | Secure file transfer | `send` asks the contact to accept, then transfers the file encrypted. | Planned |
+| 5 | Secure file transfer | `send` asks the contact to accept, then transfers the file encrypted and checks it arrived intact. | Complete |
 
 ## Setup
 
@@ -54,7 +54,7 @@ $ ./secure_drop
 Enter Email Address: john@example.com
 Enter Password:
 Welcome to SecureDrop.
-Type "help" For Commands
+Type "help" for commands.
 secure_drop> help
 "add" -> Add a new contact
 "list" -> List all online contacts
@@ -78,6 +78,26 @@ secure_drop> list
 
 A contact appears only when both of you have added each other, both are logged in, and both certificates are signed by the same CA.
 
+## Send a file
+
+```text
+secure_drop> send jane@example.com /Users/john/Documents/Report Final.pdf
+  Waiting for contact to accept...
+Contact has accepted the transfer request.
+File has been successfully transferred.
+```
+
+On Jane's side:
+
+```text
+Contact 'John Doe <john@example.com>' is sending a file. Accept (y/n)? y
+  Save in which folder? (press Enter for this folder):
+  Receiving file...
+  File saved to ./Report Final.pdf
+```
+
+You can drag a file into the terminal to type its path. Spaces, quotes and capital letters in the path are fine, because only the command word is lower-cased. The receiver must answer within 60 seconds. If a file with that name is already in the chosen folder, the transfer is declined, so nothing is overwritten.
+
 ## Try several users on one machine
 
 Give each user their own folder with a copy of the code, `ca-cert.pem` and `ca-key.pem`, and run `./secure_drop` in a separate terminal for each. Up to 10 users can run on one machine.
@@ -88,6 +108,13 @@ Give each user their own folder with a copy of the code, `ca-cert.pem` and `ca-k
 2. For each reply, the client opens a TCP connection and does an X25519 key exchange. All later messages are encrypted with AES-GCM and carry sequence numbers, so they can't be changed or replayed.
 3. Inside the encrypted channel, both sides send their certificate and an RSA-PSS signature over the key exchange. Each side checks that the CA signed the certificate and that the signature matches, which proves the other side holds the private key.
 4. The answering side refuses anyone who isn't in its contact list. The asking side shows only people in its own list. So a contact is listed only if you have both added each other.
+
+## How `send` works
+
+1. The sender checks the email is in its contacts, finds the contact like `list` does, and reconnects using the keys saved from that `list` handshake.
+2. It sends the file name and size. The receiver checks the sender is in its own contacts and asks its user y/n.
+3. If accepted, the file goes in 64 KB pieces inside the encrypted channel. Each piece has a sequence number, so a replayed, missing or reordered piece stops the transfer.
+4. The receiver writes to a `.part` file, then compares the SHA-256 of what it got with the sender's. Only if they match is the file renamed to its real name and the sender told "successfully transferred". Otherwise nothing is kept.
 
 ## Files created at run time
 
@@ -113,3 +140,4 @@ Give each user their own folder with a copy of the code, `ca-cert.pem` and `ca-k
 | `crypto_utils.py` | Certificate checks, signatures, key exchange and key derivation. |
 | `secure_channel.py` | The encrypted, authenticated connection between two clients. |
 | `network.py` | Discovery, the background listener and the `list` command. |
+| `file_transfer.py` | The `send` command and receiving files. |

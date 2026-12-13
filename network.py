@@ -40,6 +40,9 @@ class Listener:
         self.ca_cert = load_ca_cert()
         self.instance_id = os.urandom(8).hex()
         self.running = True
+        # a file offer waiting for the user to answer y/n (only one at a time)
+        self.pending = None
+        self.pending_lock = threading.Lock()
 
         self.tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.tcp.bind(("", 0))
@@ -98,14 +101,18 @@ class Listener:
 
     def _handle(self, conn, addr):
         with conn:
-            conn.settimeout(10)
+            conn.settimeout(30)
             try:
-                channel, _info = accept_connection(
+                channel, info = accept_connection(
                     conn, addr, self.session, self.ca_cert, self.port, self._is_contact
                 )
                 request = channel.recv()
                 if request.get("type") == "ping":
                     channel.send({"type": "pong"})
+                elif request.get("type") == "file":
+                    # imported here because transfer.py also imports network.py
+                    from file_transfer import receive_file
+                    receive_file(self, channel, info, request)
             except NETWORK_ERRORS:
                 pass
 
@@ -140,7 +147,7 @@ def discover(listener, wait: float = 1.5) -> list:
     return list(found.values())
 
 
-def list_contacts(data, session, listener):
+def find_online(data, session, listener) -> dict:
     contacts = contacts_or_empty(data, session)
     online = {}
 
@@ -157,6 +164,11 @@ def list_contacts(data, session, listener):
         except NETWORK_ERRORS:
             continue
 
+    return online
+
+
+def list_contacts(data, session, listener):
+    online = find_online(data, session, listener)
     if not online:
         print("  No contacts are online.")
         return
