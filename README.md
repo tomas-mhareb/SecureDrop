@@ -1,34 +1,41 @@
 # SecureDrop
 
-SecureDrop is a Python command-line project for sharing files between Linux computers on the same local network. The goal is to let two people who have added each other as contacts verify each other’s identity and transfer an encrypted file after the recipient accepts it.
+SecureDrop is a Python command-line project for sharing files between computers on the same local network. Two people who have added each other as contacts can verify each other's identity and, in Milestone 5, transfer an encrypted file after the recipient accepts it.
 
-**Current version — Milestone 1.** You can register one user per client and generate a certificate signing request. The program runs locally and exits after registration.
+**Current version: Milestone 4.** You can register, log in, add contacts and list the contacts who are online and have added you back.
 
 ## Project milestones
 
 | Milestone | Feature | What it does | Status |
 | --- | --- | --- | --- |
-| 1 | User registration | Save a salted password hash, generate an RSA key pair and prepare a certificate request. | Complete |
-| 2 | User login | Verify credentials, unlock the private key and start the interactive shell. | Planned |
-| 3 | Adding contacts | Use `add` to save or update a contact in an encrypted contact list. | Planned |
-| 4 | Online contacts | Use `list` to show mutually authenticated contacts who are online on the same network and have added you back. | Planned |
-| 5 | Secure file transfer | Use `send` to request approval, transfer encrypted files in chunks, reject replays and verify file integrity. | Planned |
+| 1 | User registration | Save a salted password hash, generate an RSA key pair and get a certificate signed by the CA. | Complete |
+| 2 | User login | Verify credentials, unlock the private key and start the `secure_drop>` shell. | Complete |
+| 3 | Adding contacts | `add` saves or updates a contact in an encrypted contact list. | Complete |
+| 4 | Online contacts | `list` shows contacts who are online on the same network and have added you back, after both sides prove who they are. | Complete |
+| 5 | Secure file transfer | `send` asks the contact to accept, then transfers the file encrypted. | Planned |
 
-## Run on Linux
+## Setup
 
-Use Python 3.10 or newer with `pip` and `venv`. Run these commands from the repository root.
+Use Python 3.10 or newer. Run these commands from the repository root.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
 chmod +x secure_drop
-./secure_drop
 ```
 
-## Register a user
+## Create the CA (once)
 
-Choose `y` and enter your full name and email address. The email address identifies your account. Use at least 12 characters, including an uppercase letter, a lowercase letter, a digit and a special character. Password input stays hidden.
+The project assumes one trusted certificate authority (CA). Create it once:
+
+```bash
+python3 make_ca.py
+```
+
+This makes `ca-cert.pem` and `ca-key.pem`. Every client needs a copy of both files in the folder it runs from: `ca-key.pem` signs a user's certificate at registration, and `ca-cert.pem` checks other users' certificates. Anyone holding `ca-key.pem` can make a valid certificate, so in a real deployment only the CA would keep it. Never commit it.
+
+## Register and log in
 
 ```text
 $ ./secure_drop
@@ -38,32 +45,71 @@ Enter Full Name: John Doe
 Enter Email Address: john@example.com
 Enter Password:
 Re-enter Password:
+
 Passwords Match.
 User Registered.
-Certificate request ready for the CA: john@example.com-csr.pem
 Exiting SecureDrop.
+
+$ ./secure_drop
+Enter Email Address: john@example.com
+Enter Password:
+Welcome to SecureDrop.
+Type "help" For Commands
+secure_drop> help
+"add" -> Add a new contact
+"list" -> List all online contacts
+"send" -> Transfer file to contact
+"exit" -> Exit SecureDrop
 ```
 
-Run `./secure_drop` again to verify registration. You should see `A user is already registered with this client.` The program then exits. Login will be available in Milestone 2.
+Passwords need at least 12 characters, with an uppercase letter, a lowercase letter, a digit and a special character.
 
-## Files created during registration
+## Add contacts and list who is online
+
+```text
+secure_drop> add
+Enter Full Name: Jane Doe
+Enter Email Address: jane@example.com
+Contact Added.
+secure_drop> list
+  The following contacts are online:
+  * Jane Doe <jane@example.com>
+```
+
+A contact appears only when both of you have added each other, both are logged in, and both certificates are signed by the same CA.
+
+## Try several users on one machine
+
+Give each user their own folder with a copy of the code, `ca-cert.pem` and `ca-key.pem`, and run `./secure_drop` in a separate terminal for each. Up to 10 users can run on one machine.
+
+## How `list` works
+
+1. The client sends a UDP "discover" message to ports 50505 to 50514 on this machine and as a broadcast on the local network. Each running client listens on the first free port in that range and replies with only a random id and its TCP port. No names, emails or certificates are sent in the open.
+2. For each reply, the client opens a TCP connection and does an X25519 key exchange. All later messages are encrypted with AES-GCM and carry sequence numbers, so they can't be changed or replayed.
+3. Inside the encrypted channel, both sides send their certificate and an RSA-PSS signature over the key exchange. Each side checks that the CA signed the certificate and that the signature matches, which proves the other side holds the private key.
+4. The answering side refuses anyone who isn't in its contact list. The asking side shows only people in its own list. So a contact is listed only if you have both added each other.
+
+## Files created at run time
 
 | File | Contents |
 | --- | --- |
-| `data.json` | Full name and email in plain text, plus a random 16-byte salt and a scrypt password hash. |
-| `<email>-key.pem` | A 2048-bit RSA private key encrypted with the registration password. |
-| `<email>-csr.pem` | A certificate signing request (CSR) containing the public key, name and email address. |
+| `data.json` | Name, email, salted scrypt password hash, and the contact list encrypted with AES-GCM. |
+| `<email>-key.pem` | The user's RSA private key, encrypted with their password (file mode 600). |
+| `<email>-cert.pem` | The user's certificate, signed by the CA. |
+| `ca-cert.pem`, `ca-key.pem` | The CA certificate and key. |
 
-The project assumes an existing trusted certificate authority (CA). To obtain a signed certificate, submit only the CSR to the CA. **Keep the private key on the client.** The program does not contact the CA automatically.
-
-The repository’s `.gitignore` excludes all three generated files. Keep them out of commits.
+`.gitignore` excludes all of these. Keep them out of commits.
 
 ## Source files
 
 | File | Purpose |
 | --- | --- |
-| `secure_drop` | Launches the application. |
-| `main.py` | Checks for an existing account and prompts for registration. |
-| `usrRegLog.py` | Reads and saves account data, generates the key pair and creates the CSR. |
-| `password.py` | Checks password requirements, confirms input, hashes passwords and provides a verification function for login. |
-| `requirements.txt` | Lists the Python dependency, `cryptography`. |
+| `secure_drop` | Starts the program. |
+| `main.py` | Registration prompt, login and the `secure_drop>` command loop. |
+| `password.py` | Password policy, hashing and checking. |
+| `usrRegLog.py` | Account data, key and certificate creation, login. |
+| `contacts.py` | Encrypted contact list and the `add` command. |
+| `make_ca.py` | Creates the CA once. |
+| `crypto_utils.py` | Certificate checks, signatures, key exchange and key derivation. |
+| `secure_channel.py` | The encrypted, authenticated connection between two clients. |
+| `network.py` | Discovery, the background listener and the `list` command. |
